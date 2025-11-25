@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Incident Copilot</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      :root {
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text",
+          sans-serif;
+        color-scheme: dark;
+      }
+
+      body {
+        margin: 0;
+        background: #05070a;
+        color: #f3f4f6;
+        display: flex;
+        justify-content: center;
+        align-items: stretch;
+        min-height: 100vh;
+      }
+
+      .app {
+        max-width: 900px;
+        width: 100%;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      header {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+      }
+
+      header h1 {
+        margin: 0;
+        font-size: 1.4rem;
+      }
+
+      header span {
+        font-size: 0.8rem;
+        color: #9ca3af;
+      }
+
+      .chat {
+        flex: 1;
+        border: 1px solid #1f2933;
+        border-radius: 12px;
+        padding: 12px;
+        background: radial-gradient(circle at top, #111827, #020617);
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .msg {
+        padding: 8px 10px;
+        border-radius: 8px;
+        max-width: 90%;
+        white-space: pre-wrap;
+        word-wrap: break-word;
+      }
+
+      .msg.user {
+        align-self: flex-end;
+        background: #2563eb;
+      }
+
+      .msg.assistant {
+        align-self: flex-start;
+        background: #111827;
+        border: 1px solid #1f2933;
+      }
+
+      .msg.system {
+        align-self: center;
+        font-size: 0.8rem;
+        color: #9ca3af;
+      }
+
+      form {
+        display: flex;
+        gap: 8px;
+        margin-top: 4px;
+      }
+
+      textarea {
+        flex: 1;
+        min-height: 60px;
+        max-height: 180px;
+        resize: vertical;
+        border-radius: 8px;
+        border: 1px solid #1f2937;
+        padding: 8px;
+        background: #020617;
+        color: #f9fafb;
+      }
+
+      button {
+        border: none;
+        border-radius: 8px;
+        padding: 0 16px;
+        font-weight: 500;
+        cursor: pointer;
+        background: #22c55e;
+        color: #022c22;
+        min-width: 90px;
+      }
+
+      button[disabled] {
+        opacity: 0.6;
+        cursor: default;
+      }
+
+      .status {
+        font-size: 0.8rem;
+        color: #9ca3af;
+      }
+
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+          "Liberation Mono", "Courier New", monospace;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <header>
+        <div>
+          <h1>Incident Copilot</h1>
+          <span>Triage & debug with an AI assistant on Cloudflare Workers</span>
+        </div>
+        <span id="session-label"></span>
+      </header>
+
+      <div id="chat" class="chat"></div>
+
+      <div class="status" id="status"></div>
+
+      <form id="chat-form">
+        <textarea
+          id="input"
+          placeholder="Paste logs, stack traces, or describe your incident..."
+        ></textarea>
+        <button type="submit" id="send-btn">Send</button>
+      </form>
+    </div>
+
+    <script>
+      const API_BASE = "/api"; // adjust if your Worker is on a different origin/path
+
+      function getOrCreateSessionId() {
+        const key = "incident-copilot-session-id";
+        let existing = localStorage.getItem(key);
+        if (!existing) {
+          existing =
+            (crypto && crypto.randomUUID && crypto.randomUUID()) ||
+            "sess-" + Math.random().toString(36).slice(2);
+          localStorage.setItem(key, existing);
+        }
+        return existing;
+      }
+
+      const sessionId = getOrCreateSessionId();
+      document.getElementById(
+        "session-label"
+      ).textContent = `Session: ${sessionId.slice(0, 8)}…`;
+
+      const chatEl = document.getElementById("chat");
+      const inputEl = document.getElementById("input");
+      const statusEl = document.getElementById("status");
+      const formEl = document.getElementById("chat-form");
+      const sendBtn = document.getElementById("send-btn");
+
+      function appendMessage(role, content) {
+        const div = document.createElement("div");
+        div.className = `msg ${role}`;
+        div.textContent = content;
+        chatEl.appendChild(div);
+        chatEl.scrollTop = chatEl.scrollHeight;
+      }
+
+      // Intro message
+      appendMessage(
+        "system",
+        "New incident session. Paste logs or describe symptoms; I’ll help you triage."
+      );
+
+      async function sendMessage(text) {
+        appendMessage("user", text);
+        statusEl.textContent = "Thinking…";
+        sendBtn.disabled = true;
+
+        try {
+          const res = await fetch(`${API_BASE}/chat`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ sessionId, message: text }),
+          });
+
+          if (!res.ok) {
+            const errText = await res.text();
+            appendMessage(
+              "assistant",
+              `Error from backend (${res.status}): ${errText}`
+            );
+            return;
+          }
+
+          const data = await res.json();
+          appendMessage("assistant", data.reply || "[no reply]");
+        } catch (e) {
+          console.error(e);
+          appendMessage(
+            "assistant",
+            "Network error talking to backend. Check console/logs."
+          );
+        } finally {
+          statusEl.textContent = "";
+          sendBtn.disabled = false;
+        }
+      }
+
+      formEl.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const text = inputEl.value.trim();
+        if (!text) return;
+        inputEl.value = "";
+        sendMessage(text);
+      });
+    </script>
+  </body>
+</html>

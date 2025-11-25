@@ -1,0 +1,17 @@
+name = "incident-copilot"
+main = "src/index.ts"
+compatibility_date = "2025-11-21"
+workers_dev = true
+
+[ai]
+binding = "AI"  
+
+
+[[durable_objects.bindings]]
+name = "SESSION_DO"
+class_name = "SessionDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SessionDO"]
+
